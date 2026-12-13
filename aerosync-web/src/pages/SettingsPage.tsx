@@ -36,6 +36,10 @@ const ENDPOINTS = [
   'GET /api/system/status',
   'GET /api/airports/{iata}/live-aircraft',
   'GET /api/airports/{iata}/weather',
+  'GET /api/flight-status?flight=&date=',
+  'GET|POST /api/evaluation/predictions',
+  'GET /api/evaluation/summary',
+  'POST /api/evaluation/reconcile',
 ];
 
 /** Read-only environment information; nothing here changes backend state. */
@@ -154,8 +158,10 @@ function FeedRow({ feed }: { feed: FeedInfo }) {
           {feed.last_success_at ? ` · last success ${ago(feed.last_success_at)}` : ''}
           {feed.interval_seconds && feed.enabled ? ` · every ${Math.round(feed.interval_seconds / 60)} min` : ''}
           {feed.authenticated === false && feed.enabled ? ' · anonymous access' : ''}
+          {feed.request_budget ? ` · ${feed.request_budget.used} of ${feed.request_budget.limit} requests used this month` : ''}
           {feed.last_run ? ` · last run ${feed.last_run.records_inserted} new, ${feed.last_run.records_updated} updated, ${feed.last_run.records_skipped} skipped${feed.last_run.skip_details ? ` (${feed.last_run.skip_details})` : ''}` : ''}
           {feed.status !== 'LIVE' && feed.last_error ? ` · ${feed.last_error}` : ''}
+          {(feed.notes ?? []).map((note) => ` · ${note}`).join('')}
         </span>
       </dd>
     </>

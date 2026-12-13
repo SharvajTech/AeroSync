@@ -71,7 +71,13 @@ Manual coordination between ops teams typically takes **20–40 minutes** and st
 | **Auth** | Username/password login (BCrypt), JWT bearer tokens, airport-scoped access: users only see and change the airports assigned to them |
 | **Live data (Stage 4)** | OpenSky Network aircraft states and past flights, airport weather observations, data modes SYNTHETIC / HYBRID / LIVE with the source on every record |
 | **Disruption monitoring** | Background detection of weather, crew, delay-risk, turnaround, connection and aircraft problems with severity and confidence; never acts without approval |
-| **CI** | GitHub Actions: backend, frontend, ML tests and Docker image builds on every pull request |
+| **Shared disruptions (Stage 5)** | A disruption propagates through the actual connected-flight graph up to two hops (BOM → BLR → DEL by default); every airport reached gets its own proposals, decided only by its controllers; upstream decisions re-shape downstream proposals; row locks and optimistic versions prevent lost updates |
+| **Slack-aware propagation** | Every dependency passes on `max(0, incoming delay − slack)`: aircraft and crew rotations the whole shortfall, operational constraints a weighted share, passenger connections no delay (connection risk instead); a flight takes the strongest of all its constraints, whichever path reached it |
+| **Aircraft swaps** | Same (or explicitly interchangeable) type, same operator, active aircraft demonstrably at the airport; both remaining rotations simulated and swaps that do not reduce the network's delay rejected; re-validated, applied in one transaction and never executed without explicit approval |
+| **Flight status (Aviationstack)** | Schedule, status, estimated/actual times and delays by IATA flight number (LIVE/HYBRID), cached, throttled and kept within a monthly request budget; OpenSky stays the source of aircraft positions |
+| **Real-world evaluation** | Pre-departure predictions of real flights (leakage-free inputs, model version, input provenance) compared with the actual departure; metrics withheld until enough flights have an outcome; stored apart from the training data |
+| **Real-time sync** | Server-Sent Events from a PostgreSQL outbox: every operator session sees reports, propagation and decisions as they happen, resumes with `Last-Event-ID` after a disconnect, and re-reads the persisted state |
+| **CI** | GitHub Actions: backend (Java 17 and 21), frontend, ML tests and Docker image builds on every pull request |
 
 ---
 
@@ -157,7 +163,9 @@ AeroSync/
 │       ├── security/                 # JWT filter and utilities
 │       └── config/                   # WebClient beans, app configuration
 │
-├── aerosync-web/                     # React operations dashboard (network graph, airports, flights)
+├── aerosync-web/                     # React operations dashboard: network graph, airports, flights,
+│                                     #   operations, shared disruptions and decisions, live updates
+├── aerosync-dashboard/               # Streamlit demo: ML + SHAP, GNN cascade risk, RAG evidence (port 8502)
 │
 ├── aerosync-ml/                      # FastAPI ML & graph service
 │   ├── main.py                       # Prediction, batch, weather, cascade endpoints
@@ -266,6 +274,17 @@ Example response from `POST /predict` includes `delay_probability`, `risk_level`
 | `GET` | `/api/airports/{iata}/weather` | Latest observation and, separately, the forecast of one of your airports (Stage 4) |
 | `GET` | `/api/system/status` | Data mode, feed freshness, database/ML health, disruption monitor (Stage 4) |
 | `GET` | `/api/health/ready` | Readiness: database reachable (public, `UP`/`DOWN` only) |
+| `POST` | `/api/disruptions` | Report a disruption of a network flight (`flight_id`, `type`, `delay_minutes`, `idempotency_key`); propagates it and generates each reached airport's proposals (Stage 5) |
+| `GET` | `/api/disruptions?view=summary` / `/api/disruptions/{id}` | Shared disruptions reaching your airports, with the airports and hops reached |
+| `GET` | `/api/disruptions/{id}/propagation` | Connected flights by hop, the dependencies followed, expected delays |
+| `GET` | `/api/disruptions/{id}/proposals` | Your airports' proposals and the upstream decisions you may see |
+| `POST` | `/api/proposals/{id}/accept` · `/reject` · `/execute` | Decide one of your airport's proposals (`{"version": n, "reason": "..."}`; 409 if someone changed it first) |
+| `GET` | `/api/disruptions/{id}/history` · `/activity`, `/api/activity` | Approval history and operator activity (paged) |
+| `GET` | `/api/events/stream` | Real-time operational events (Server-Sent Events, bearer token in the header) |
+| `GET` | `/api/flight-status?flight=AI101&date=` | Aviationstack status of a flight at your airports (operations roles fetch, viewers read stored status) |
+| `POST` | `/api/evaluation/predictions` | Record a pre-departure prediction of one flight instance (`{"flight_iata": "AI101", "flight_date": "2026-11-18", "departure_iata": "BOM"}`; operations roles) |
+| `GET` | `/api/evaluation/predictions` · `/summary[?inputs=]` · `/model-scope` | Recorded predictions with outcomes (your airports) · aggregate real-world metrics (optionally only fully observed or only imputed-input predictions) · airports and aircraft types the model can encode |
+| `POST` | `/api/evaluation/reconcile` | Fetch the outcomes of evaluated flights now (operations roles) |
 
 Every endpoint except login and health needs `Authorization: Bearer <token>`
 and is limited to the signed-in user's airports (other airports: 403). See
@@ -273,7 +292,11 @@ and is limited to the signed-in user's airports (other airports: 403). See
 operational network graph (Stage 1) is documented in
 [`aerosync-backend/docs/OPERATIONAL_NETWORK.md`](aerosync-backend/docs/OPERATIONAL_NETWORK.md),
 live data and monitoring (Stage 4) in
-[`aerosync-backend/docs/LIVE_DATA.md`](aerosync-backend/docs/LIVE_DATA.md).
+[`aerosync-backend/docs/LIVE_DATA.md`](aerosync-backend/docs/LIVE_DATA.md),
+shared disruptions, propagation, decisions and real-time events (Stage 5) in
+[`aerosync-backend/docs/SHARED_DISRUPTIONS.md`](aerosync-backend/docs/SHARED_DISRUPTIONS.md),
+Aviationstack flight status and the real-world evaluation in
+[`aerosync-backend/docs/FLIGHT_STATUS_AND_EVALUATION.md`](aerosync-backend/docs/FLIGHT_STATUS_AND_EVALUATION.md).
 
 **Trigger disruption example**
 
@@ -383,8 +406,12 @@ AEROSYNC_DEMO_USERS_ENABLED=true
 AEROSYNC_DEMO_PASSWORD=choose-a-local-password
 ```
 
-This creates `bom.ops` (BOM), `del.ops` (DEL), `network.ops` (BOM, DEL, BLR, HYD)
-and the read-only `bom.viewer` (BOM), all with that password. Open
+This creates `bom.ops` (BOM), `blr.ops` (BLR), `del.ops` (DEL), `network.ops`
+(BOM, DEL, BLR, HYD) and the read-only `bom.viewer` (BOM), all with that
+password. To see a shared disruption travel, sign in as `bom.ops`, `blr.ops`
+and `del.ops` in three browser windows (or profiles), open **Disruptions** in
+each, and report a disruption on a Mumbai departure: the other two windows
+show it, and every decision, without reloading. Open
 http://localhost:3000 and sign in. Without these settings no account exists;
 see [`aerosync-backend/docs/SECURITY.md`](aerosync-backend/docs/SECURITY.md) for
 creating real users.
@@ -429,6 +456,10 @@ Configure via `application.properties` (backend) and environment variables (ML).
 | `OPENSKY_CLIENT_ID`, `OPENSKY_CLIENT_SECRET` | Backend | OpenSky API client (OAuth2); empty = anonymous |
 | `OPENSKY_STATES_POLL_SECONDS` | Backend | Wanted live-aircraft poll interval (raised automatically to stay within OpenSky's credits) |
 | `AEROSYNC_MONITORING_ENABLED` | Backend | Disruption monitor (default on; detects only) |
+| `AVIATIONSTACK_API_KEY` | Backend | Aviationstack flight status (LIVE/HYBRID); backend environment only, never sent to the browser |
+| `AVIATIONSTACK_MONTHLY_REQUEST_BUDGET`, `AVIATIONSTACK_HISTORICAL_ENABLED`, `AVIATIONSTACK_HISTORICAL_WINDOW_DAYS` | Backend | Requests per month AeroSync may use (default 100); historical lookups only if your plan includes them (default off) and within the provider's window (default 90 days) |
+| `AEROSYNC_EVALUATION_ENABLED`, `AEROSYNC_EVALUATION_DELAY_THRESHOLD_MINUTES` | Backend | Real-world evaluation (default on); delayed = departed ≥ 15 min late |
+| `AEROSYNC_PROPAGATION_SWAP_COMPATIBLE_TYPES` | Backend | Aircraft types that may replace each other in a swap, e.g. `A320\|A20N` (default: same type only) |
 | `AEROSYNC_LOG_LEVEL` | Backend | Log level of `com.aerosync` (default `INFO`) |
 
 All Stage 4 settings with defaults:
@@ -457,8 +488,19 @@ synthetic demo:
   page with severity, confidence, source and time; resolving them still
   needs a controller's proposal and approval.
 
+- **Flight status (Aviationstack).** Schedule, status and actual times by
+  IATA flight number, on demand, within a monthly request budget. It feeds
+  flight lookups and the real-world evaluation of the delay model; it never
+  changes the operational network.
+- **Real-world evaluation.** A controller records a prediction for a real
+  flight before it departs; after the flight its actual departure is
+  fetched and compared. The model was trained on synthetic data and several
+  of its inputs have no real source (they are imputed and flagged), so the
+  page reports counts only until enough flights have an outcome.
+
 Details, field lists and limitations:
-[`aerosync-backend/docs/LIVE_DATA.md`](aerosync-backend/docs/LIVE_DATA.md).
+[`aerosync-backend/docs/LIVE_DATA.md`](aerosync-backend/docs/LIVE_DATA.md) and
+[`aerosync-backend/docs/FLIGHT_STATUS_AND_EVALUATION.md`](aerosync-backend/docs/FLIGHT_STATUS_AND_EVALUATION.md).
 
 ## Continuous Integration
 
@@ -467,10 +509,10 @@ request to `main` and every push to `main` (and manually via *Run workflow*):
 
 | Job | Steps |
 |-----|-------|
-| Backend | JDK 17, Maven cache, `./mvnw -B verify` (unit and Spring/H2 integration tests), Flyway migrations against a throwaway PostgreSQL 16 service |
+| Backend | JDK 17 (the Docker image's) and JDK 21 (developers'), Maven cache, `./mvnw -B verify` (unit and Spring/H2 integration tests), Flyway migrations V1–V7 against a throwaway PostgreSQL 16 service |
 | Frontend | Node 22, npm cache, `npm ci`, `npm run typecheck`, `npm test`, `npm run build` |
 | ML | Python 3.11, pip cache, `pytest`, then starts the service with uvicorn and checks `/health` |
-| Docker | `docker compose config`, builds the backend, web, ML and Streamlit images (layer cache in GitHub Actions) |
+| Docker | `docker compose config`, builds the backend, web, ML and Streamlit images (layer cache in GitHub Actions), checks the web image's nginx configuration including the unbuffered event-stream proxy |
 
 Setup: nothing is required. The workflow uses no secrets because every test
 mocks the external APIs; it has read-only repository permissions and does
@@ -495,7 +537,9 @@ never print it. To make the checks mandatory, enable branch protection for
 ## Roadmap
 
 - [x] React operations dashboard (`aerosync-web`, port 3000)
-- [ ] WebSocket live disruption feed
+- [x] Live disruption feed (Server-Sent Events, Stage 5)
+- [x] Two-hop shared disruptions with per-airport decisions (Stage 5)
+- [ ] ML delay prediction with SHAP factors, GNN cascade risk and RAG evidence in the React dashboard (still in Streamlit)
 - [x] OpenSky Network integration for real flight telemetry (Stage 4, backend ingestion)
 - [x] Disruption monitoring with severity and confidence (Stage 4)
 - [ ] Unit and integration tests for rule engine and cascade logic (partly: resolution scope, monitoring rules)

@@ -129,4 +129,49 @@ public interface FlightInstanceRepository extends JpaRepository<FlightInstance, 
                                                             @Param("windowEnd") Instant windowEnd,
                                                             @Param("pending") Collection<FlightInstanceStatus> pending,
                                                             @Param("unavailable") Collection<AircraftStatus> unavailable);
+
+    // ── Stage 5: aircraft swaps ─────────────────────────────────────────────
+
+    /** Departures from an airport in a window, with their aircraft. */
+    @Query("""
+            select fi from FlightInstance fi
+            join fetch fi.schedule s
+            join fetch s.origin o
+            join fetch s.destination
+            left join fetch fi.aircraft a
+            left join fetch a.currentAirport
+            where o.iataCode = :iataCode
+              and s.scheduledDeparture >= :windowStart and s.scheduledDeparture < :windowEnd
+            """)
+    List<FlightInstance> findDeparturesInWindow(@Param("iataCode") String iataCode,
+                                                @Param("windowStart") Instant windowStart,
+                                                @Param("windowEnd") Instant windowEnd);
+
+    /** Legs of the given aircraft departing in a window. */
+    @Query("""
+            select fi from FlightInstance fi
+            join fetch fi.schedule s
+            join fetch s.origin
+            join fetch s.destination
+            join fetch fi.aircraft a
+            where a.aircraftId in :aircraftIds
+              and s.scheduledDeparture >= :windowStart and s.scheduledDeparture < :windowEnd
+            """)
+    List<FlightInstance> findByAircraftInWindow(@Param("aircraftIds") Collection<UUID> aircraftIds,
+                                                @Param("windowStart") Instant windowStart,
+                                                @Param("windowEnd") Instant windowEnd);
+
+    /** Every leg of the given aircraft departing at or after {@code from} (its whole remaining rotation). */
+    @Query("""
+            select fi from FlightInstance fi
+            join fetch fi.schedule s
+            join fetch s.origin
+            join fetch s.destination
+            join fetch fi.aircraft a
+            left join fetch a.currentAirport
+            where a.aircraftId in :aircraftIds
+              and s.scheduledDeparture >= :from
+            """)
+    List<FlightInstance> findByAircraftFrom(@Param("aircraftIds") Collection<UUID> aircraftIds,
+                                            @Param("from") Instant from);
 }

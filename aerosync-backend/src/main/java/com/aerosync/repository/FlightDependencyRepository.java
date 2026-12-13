@@ -69,4 +69,8 @@ public interface FlightDependencyRepository extends JpaRepository<FlightDependen
 
     boolean existsBySourceFlight_FlightIdAndTargetFlight_FlightIdAndDependencyType(
             UUID sourceFlightId, UUID targetFlightId, DependencyType dependencyType);
+
+    /** The edge with this source, target and type, active or not (Stage 5 aircraft swaps). */
+    java.util.Optional<FlightDependency> findBySourceFlight_FlightIdAndTargetFlight_FlightIdAndDependencyType(
+            UUID sourceFlightId, UUID targetFlightId, com.aerosync.model.DependencyType dependencyType);
 }

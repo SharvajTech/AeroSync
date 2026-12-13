@@ -74,8 +74,9 @@ final class IngestionFixture implements AutoCloseable {
                 .filter(c -> c.getDataSource().equals(args[0]) && c.getFeed().equals(args[1])
                         && c.getScopeKey().equals(args[2]) && c.getPeriodStart().equals(args[3]))
                 .findFirst());
-        runs.query("deleteOlderThan", (rows, args) ->
-                runs.removeIf(run -> run.getStartedAt().isBefore((Instant) args[0])));
+        runs.query("deleteOlderThan", (rows, args) -> runs.removeIf(run -> run.getStartedAt().isBefore((Instant) args[0])
+                && (!((java.util.Collection<?>) args[1]).contains(run.getDataSource())
+                    || run.getStartedAt().isBefore((Instant) args[2]))));
         runs.query("sumApiCallsSince", (rows, args) -> rows.stream()
                 .filter(r -> r.getDataSource().equals(args[0]) && r.getFeed().equals(args[1])
                         && !r.getStartedAt().isBefore((Instant) args[2]))

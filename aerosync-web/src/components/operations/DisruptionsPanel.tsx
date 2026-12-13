@@ -57,6 +57,14 @@ export function canActOn(row: Disruption, route: DisruptionRoute | undefined, ai
   return canOperate && route?.origin === airport && row.status !== 'RESOLVED' && !isAdvisory(row);
 }
 
+/**
+ * Stage 5: a disruption of an operational-network flight that propagates to
+ * other airports; its proposals and decisions live on the Disruptions page.
+ */
+export function isShared(row: Pick<Disruption, 'flight_instance_id' | 'propagation_status'>): boolean {
+  return Boolean(row.flight_instance_id) && row.propagation_status != null;
+}
+
 /** How often the list refreshes by itself so newly detected disruptions appear. */
 export const DISRUPTIONS_REFRESH_MS = 60_000;
 
@@ -78,11 +86,13 @@ interface Feedback {
  * Every action is authorized by the backend again; buttons are only hidden
  * for read-only roles and for flights operated by another airport.
  */
-export function DisruptionsPanel({ airport, canOperate, onViewFlight }: {
+export function DisruptionsPanel({ airport, canOperate, onViewFlight, onOpenShared }: {
   airport: string;
   canOperate: boolean;
   /** Opens an operational-network flight in the graph (advisory disruptions). */
   onViewFlight?: (flightInstanceId: string) => void;
+  /** Opens a shared (network) disruption with its per-airport proposals (Stage 5). */
+  onOpenShared?: (disruptionId: number) => void;
 }) {
   const disruptions = useResource(keys.disruptions(airport), () => api.disruptions(airport));
   const flights = useResource(keys.operationsFlights(airport), () => api.operationsFlights(airport));
@@ -209,10 +219,11 @@ export function DisruptionsPanel({ airport, canOperate, onViewFlight }: {
                   row={row}
                   route={route}
                   actionable={canActOn(row, route, airport, canOperate)}
-                  hint={advisory ? 'Advisory' : !ownDeparture && route ? `Handled by ${route.origin}` : null}
+                  hint={isShared(row) ? null : advisory ? 'Advisory' : !ownDeparture && route ? `Handled by ${route.origin}` : null}
                   onViewFlight={advisory && row.flight_instance_id && onViewFlight
                     ? () => onViewFlight(row.flight_instance_id as string)
                     : undefined}
+                  onOpenShared={isShared(row) && onOpenShared ? () => onOpenShared(row.id) : undefined}
                   open={openId === row.id}
                   busy={busy}
                   proposal={openId === row.id ? proposal : null}
@@ -312,12 +323,13 @@ export function DisruptionSummaryCells({ row, now }: { row: Disruption; now: Dat
   );
 }
 
-function DisruptionRow({ row, route, actionable, hint, onViewFlight, open, busy, proposal, rejectReason, onRejectReason, onPropose, onApprove, onReject, onClose }: {
+function DisruptionRow({ row, route, actionable, hint, onViewFlight, onOpenShared, open, busy, proposal, rejectReason, onRejectReason, onPropose, onApprove, onReject, onClose }: {
   row: Disruption;
   route: DisruptionRoute | undefined;
   actionable: boolean;
   hint: string | null;
   onViewFlight?: () => void;
+  onOpenShared?: () => void;
   open: boolean;
   busy: string | null;
   proposal: ResolutionProposal | null;
@@ -358,6 +370,11 @@ function DisruptionRow({ row, route, actionable, hint, onViewFlight, open, busy,
               {hint}
             </span>
           ) : null}
+          {onOpenShared && (
+            <button type="button" className="button button--outline button--small" onClick={onOpenShared} data-testid="open-shared">
+              Open shared disruption
+            </button>
+          )}
           {onViewFlight && (
             <button type="button" className="button button--ghost button--small" onClick={onViewFlight}>
               View in graph

@@ -192,6 +192,41 @@ The change applies to the user's next request.
 | `network/LiveDataAndMonitoringIntegrationTest` | status needs a token, readiness reveals nothing, live aircraft and weather of another airport (403), detected disruptions through propose/approve with viewer and other-airport controller refused, advisory disruptions scoped and not actionable |
 | `network/LiveIngestionIntegrationTest` | imported aircraft and legs are served only to their airports |
 
+## Stage 5 additions
+
+Shared disruptions (`docs/SHARED_DISRUPTIONS.md`) add per-airport decisions
+and a real-time stream; every rule is enforced in the backend services, not in
+the dashboard.
+
+- **Reporting**: `POST /api/disruptions` needs an `OPERATIONS_CONTROLLER` of
+  the flight's departure airport (403 otherwise). The flight is looked up by
+  its database id; nothing in the request decides which airports are
+  involved: the dependency graph does.
+- **Visibility**: a shared disruption is visible to users with an involved
+  airport (or one of the affected flights); everyone else gets 404, so its
+  existence is not revealed. Other airports' pending proposals and notes are
+  never returned; their decisions are returned only to airports further
+  downstream.
+- **Decisions**: accept, reject and execute check the role and that the
+  stored proposal's airport is in the token's scope (403), and refuse stale
+  versions (409). A decision at one airport never approves another airport's
+  proposal. Rejections and every supersession of a decided proposal are kept
+  in `proposal_decisions` with actor and reason.
+- **Event stream**: `GET /api/events/stream` needs the bearer token in the
+  `Authorization` header (the React client never puts it in a URL). Each event
+  is delivered only to sessions whose airports are in its stored audience;
+  `?airports=` can only narrow the token's scope (403 otherwise). A token is
+  checked when the stream opens; streams last at most 15 minutes, so an
+  expired token or disabled account stops receiving events at the next
+  reconnect at the latest. Event payloads hold flight numbers, airports,
+  actions and actor names, no credentials.
+- **Idempotency keys** are not returned by any API.
+
+| Stage 5 test | Covers |
+|--------------|--------|
+| `network/SharedDisruptionIntegrationTest` | BOM, BLR, DEL, HYD, CCU and viewer tokens: two-hop visibility (CCU/HYD 404), BLR/viewer/CCU cannot decide BOM's proposal (403/403/404), unauthenticated 401, BLR cannot regenerate BOM or report a BOM flight, stream outside the scope 403, live delivery per airport and replay |
+| `propagation/ProposalDecisionTest`, `DisruptionQueryTest`, `EventBrokerTest` | decisions outside the scope, visibility of upstream and downstream decisions, event audiences per subscription |
+
 ## Limitations
 
 - Tokens cannot be revoked one by one: logout deletes the token in the
@@ -208,3 +243,6 @@ The change applies to the user's next request.
   the reference list is therefore never offered to legacy flights (fail-closed).
 - There is no user-management API or UI; accounts are provisioned as shown
   above.
+- An open event stream keeps delivering until it ends (at most 15 minutes)
+  even if the account is disabled in the meantime; REST calls are refused at
+  once.

@@ -17,4 +17,12 @@ class LogRedactionTest {
         assertEquals("plain message", LogRedaction.redact("plain message"));
         assertNull(LogRedaction.redact(null));
     }
+
+    @Test
+    void removesTheAviationstackAccessKeyAndClientSecrets() {
+        assertEquals("GET https://api.aviationstack.com/v1/flights?access_key=***&flight_iata=AI101",
+                LogRedaction.redact("GET https://api.aviationstack.com/v1/flights?access_key=0123abcd&flight_iata=AI101"));
+        assertEquals("grant_type=client_credentials&client_id=x&client_secret=***",
+                LogRedaction.redact("grant_type=client_credentials&client_id=x&client_secret=s3cr3t"));
+    }
 }

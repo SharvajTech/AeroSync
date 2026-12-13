@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { LuLink, LuPlaneTakeoff, LuTowerControl, LuWaypoints } from 'react-icons/lu';
 import { GraphExplorer } from '../components/GraphExplorer';
 import { MetricCards, type Metric } from '../components/common/MetricCards';
+import { DashboardDisruptions } from '../components/disruptions/DashboardDisruptions';
 import { AirportLivePanel } from '../components/live/AirportLivePanel';
 import { ErrorState } from '../components/common/States';
 import { PageHeader } from '../components/layout/PageHeader';
@@ -53,6 +54,11 @@ export function DashboardPage({ navigate }: { navigate: (route: RouteName, param
       ) : (
         <MetricCards metrics={metrics} loading={network.loading && !network.data} />
       )}
+      <DashboardDisruptions
+        airport={airport.iata_code}
+        onOpen={(row) => (row.workflow === 'NETWORK' ? navigate('disruptions', { id: String(row.id) }) : navigate('operations'))}
+        onAll={() => navigate('disruptions')}
+      />
       <GraphExplorer
         scope={scope}
         onScopeChange={setScope}

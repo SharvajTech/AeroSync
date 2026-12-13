@@ -11,6 +11,7 @@ import com.aerosync.model.Flight;
 import com.aerosync.model.FlightInstance;
 import com.aerosync.model.FlightInstanceStatus;
 import com.aerosync.model.Gate;
+import com.aerosync.model.PredictionEvaluation;
 import com.aerosync.model.UserRole;
 import com.aerosync.model.WeatherReport;
 import com.aerosync.monitoring.DisruptionMonitorService;
@@ -20,6 +21,7 @@ import com.aerosync.repository.DisruptionRepository;
 import com.aerosync.repository.FlightInstanceRepository;
 import com.aerosync.repository.FlightRepository;
 import com.aerosync.repository.GateRepository;
+import com.aerosync.repository.PredictionEvaluationRepository;
 import com.aerosync.repository.WeatherReportRepository;
 import com.aerosync.security.JwtFilter;
 import com.aerosync.service.DisruptionService;
@@ -74,6 +76,7 @@ class LiveDataAndMonitoringIntegrationTest extends OperationalNetworkTestSupport
     @Autowired WeatherReportRepository weatherReports;
     @Autowired FlightInstanceRepository flightInstances;
     @Autowired DisruptionMonitorService monitor;
+    @Autowired PredictionEvaluationRepository evaluations;
 
     /** No outbound LLM calls from the resolution flow. */
     @MockitoBean(name = "geminiWebClient")
@@ -112,7 +115,7 @@ class LiveDataAndMonitoringIntegrationTest extends OperationalNetworkTestSupport
                 .andExpect(jsonPath("$.database.status").value("UP"))
                 // The test profile points the ML service at a closed port.
                 .andExpect(jsonPath("$.ml_service.status").value("DOWN"))
-                .andExpect(jsonPath("$.feeds", hasSize(3)))
+                .andExpect(jsonPath("$.feeds", hasSize(4)))
                 .andExpect(jsonPath("$.feeds[0].feed").value("LIVE_STATES"))
                 .andExpect(jsonPath("$.feeds[0].data_source").value("OPENSKY"))
                 .andExpect(jsonPath("$.feeds[0].status").value("DISABLED"))
@@ -121,12 +124,117 @@ class LiveDataAndMonitoringIntegrationTest extends OperationalNetworkTestSupport
                 .andExpect(jsonPath("$.feeds[1].feed").value("FLIGHT_LEGS"))
                 .andExpect(jsonPath("$.feeds[2].feed").value("WEATHER"))
                 .andExpect(jsonPath("$.feeds[2].status").value("UNCONFIGURED"))
+                // Aviationstack: not fetched in SYNTHETIC mode, and no key is configured in tests.
+                .andExpect(jsonPath("$.feeds[3].feed").value("FLIGHT_STATUS"))
+                .andExpect(jsonPath("$.feeds[3].data_source").value("AVIATIONSTACK"))
+                .andExpect(jsonPath("$.feeds[3].status").value("DISABLED"))
+                .andExpect(jsonPath("$.feeds[3].enabled").value(false))
+                .andExpect(jsonPath("$.feeds[3].request_budget").doesNotExist())
                 .andExpect(jsonPath("$.monitoring.enabled").value(false))
                 .andExpect(jsonPath("$.monitoring.status").value("DISABLED"))
                 .andReturn().getResponse().getContentAsString();
         // Status describes the pipeline only: no credentials, no flight or airport data.
         assertTrue(!body.contains("secret") && !body.contains("password") && !body.contains("flight_number"),
                 body);
+    }
+
+    @Test
+    void flightStatusAndEvaluationNeedATokenAndFetchNothingInSyntheticMode() throws Exception {
+        mvc.perform(get("/api/flight-status").param("flight", "AI101")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/evaluation/summary")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/evaluation/predictions").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"flight_iata\":\"AI101\"}")).andExpect(status().isUnauthorized());
+
+        // A viewer only reads what is stored (nothing): no provider call is possible for viewers.
+        as(bomViewer, get("/api/flight-status").param("flight", "AI101"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.flight_iata").value("AI101"))
+                .andExpect(jsonPath("$.provider_callable").value(false))
+                .andExpect(jsonPath("$.records", empty()));
+        // A controller would trigger a request, which SYNTHETIC mode does not allow.
+        as(bomOps, get("/api/flight-status").param("flight", "AI101"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.message", containsString("SYNTHETIC")));
+        as(bomOps, get("/api/flight-status").param("flight", "not a flight")).andExpect(status().isBadRequest());
+        as(bomOps, get("/api/flight-status").param("flight", "AI101").param("date", "18/11/2026"))
+                .andExpect(status().isBadRequest());
+
+        as(bomViewer, post("/api/evaluation/predictions").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"flight_iata\":\"AI101\"}")).andExpect(status().isForbidden());
+        as(bomOps, post("/api/evaluation/predictions").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"flight_iata\":\"AI101\"}")).andExpect(status().isConflict());
+        as(bomOps, post("/api/evaluation/predictions").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"flight_iata\":\"AI101\",\"flight_date\":\"2026-11-18\",\"departure_iata\":\"Mumbai\"}"))
+                .andExpect(status().isBadRequest());
+        as(bomViewer, post("/api/evaluation/reconcile")).andExpect(status().isForbidden());
+        as(bomOps, post("/api/evaluation/reconcile")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.lookups").value(0));
+        as(bomViewer, get("/api/evaluation/predictions")).andExpect(status().isOk()).andExpect(jsonPath("$", empty()));
+        as(bomViewer, get("/api/evaluation/summary"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.labelled").value(0))
+                .andExpect(jsonPath("$.sufficient").value(false))
+                .andExpect(jsonPath("$.accuracy").doesNotExist())
+                .andExpect(jsonPath("$.regression_metrics", containsString("Not applicable")))
+                .andExpect(jsonPath("$.inputs").value("ALL"))
+                .andExpect(jsonPath("$.groups.length()").value(3))
+                .andExpect(jsonPath("$.min_per_class_for_auc").value(5))
+                .andExpect(jsonPath("$.sample_requirement", containsString("30 labelled flights")));
+        as(bomViewer, get("/api/evaluation/summary").param("inputs", "OBSERVED_ONLY"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.inputs").value("OBSERVED_ONLY"));
+        as(bomViewer, get("/api/evaluation/summary").param("inputs", "SOME")).andExpect(status().isBadRequest());
+        as(bomViewer, get("/api/evaluation/model-scope"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.model_airports.length()").value(9))
+                .andExpect(jsonPath("$.model_airports[0]").value("AMD"))
+                .andExpect(jsonPath("$.delay_threshold_minutes").value(15));
+        mvc.perform(get("/api/evaluation/model-scope")).andExpect(status().isUnauthorized());
+    }
+
+    @Test
+    void evaluationDataIsLimitedToTheUsersAirports() throws Exception {
+        evaluation("AI101", "BOM", "DEL", PredictionEvaluation.OutcomeStatus.LABELLED, 0.8, true);
+        evaluation("AI102", "BOM", "DEL", PredictionEvaluation.OutcomeStatus.PENDING, 0.4, null);
+        evaluation("6E501", "BLR", "HYD", PredictionEvaluation.OutcomeStatus.LABELLED, 0.2, false);
+
+        // BLR sees only its own flight: no BOM-DEL prediction, count or metric reaches it.
+        as(blrOps, get("/api/evaluation/summary")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.predictions").value(1))
+                .andExpect(jsonPath("$.labelled").value(1))
+                .andExpect(jsonPath("$.pending").value(0));
+        as(blrOps, get("/api/evaluation/summary").param("inputs", "OBSERVED_ONLY")).andExpect(status().isOk())
+                .andExpect(jsonPath("$.groups[0].predictions").value(1));
+        as(blrOps, get("/api/evaluation/predictions")).andExpect(status().isOk())
+                .andExpect(jsonPath("$", hasSize(1)))
+                .andExpect(jsonPath("$[0].flight_iata").value("6E501"));
+
+        // BOM (departures) and DEL (arrivals) see the two BOM-DEL flights and nothing of BLR.
+        for (AppUser user : new AppUser[]{bomViewer, delOps}) {
+            as(user, get("/api/evaluation/summary")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.predictions").value(2))
+                    .andExpect(jsonPath("$.labelled").value(1))
+                    .andExpect(jsonPath("$.pending").value(1));
+            as(user, get("/api/evaluation/predictions")).andExpect(status().isOk())
+                    .andExpect(jsonPath("$", hasSize(2)))
+                    .andExpect(jsonPath("$[*].flight_iata", not(hasItem("6E501"))));
+        }
+    }
+
+    private void evaluation(String flight, String from, String to, PredictionEvaluation.OutcomeStatus outcome,
+                            double probability, Boolean delayed) {
+        Instant departure = Instant.parse("2026-11-18T04:00:00Z");
+        evaluations.saveAndFlush(PredictionEvaluation.builder()
+                .flightIata(flight).flightDate(java.time.LocalDate.parse("2026-11-18"))
+                .departureIata(from).arrivalIata(to).scheduledDeparture(departure)
+                .predictedAt(departure.minus(3, ChronoUnit.HOURS)).modelName("stacking_ensemble")
+                .modelVersion("test@1").delayProbability(probability).decisionThreshold(0.5)
+                .predictedDelayed(probability >= 0.5).features(Map.of("departure_hour", 9))
+                .featureProvenance(Map.of("departure_hour", "SCHEDULE")).imputedFeatureCount(0)
+                .scheduleSource(DataSources.AVIATIONSTACK).scheduleRetrievedAt(departure.minus(4, ChronoUnit.HOURS))
+                .outcomeStatus(outcome).actualDelayed(delayed).actualDelayMinutes(delayed == null ? null : delayed ? 30 : 0)
+                .delayThresholdMinutes(15).outcomeAttempts(delayed == null ? 0 : 1).createdBy("test")
+                .createdAt(departure.minus(3, ChronoUnit.HOURS)).updatedAt(departure).build());
     }
 
     @Test

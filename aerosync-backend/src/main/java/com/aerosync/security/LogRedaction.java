@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 public final class LogRedaction {
 
     private static final Pattern SECRET_PARAMETER = Pattern.compile(
-            "(?i)\\b(key|appid|api_key|apikey|access_token|token|password|secret)=([^&\\s\"']+)");
+            "(?i)\\b(key|appid|api_key|apikey|access_key|access_token|token|password|secret|client_secret)=([^&\\s\"']+)");
     private static final Pattern BEARER = Pattern.compile("(?i)\\bBearer\\s+[A-Za-z0-9._~+/=-]+");
 
     private LogRedaction() {

@@ -19,6 +19,8 @@ public final class DataSources {
     public static final String OPENSKY = "OPENSKY";
     /** OpenWeatherMap API. */
     public static final String OPENWEATHERMAP = "OPENWEATHERMAP";
+    /** Aviationstack flight-status API (schedule, status, times and delays; not aircraft positions). */
+    public static final String AVIATIONSTACK = "AVIATIONSTACK";
 
     private DataSources() {
     }

@@ -35,6 +35,7 @@ public final class InMemoryRepository<T, ID> implements InvocationHandler {
     private final Map<String, BiFunction<Collection<T>, Object[], Object>> queries = new HashMap<>();
     private int saves;
     private RuntimeException failNextSave;
+    private Consumer<T> beforeUpdate = entity -> { };
 
     private InMemoryRepository(Function<T, ID> idOf, Consumer<T> beforeInsert) {
         this.idOf = idOf;
@@ -50,6 +51,12 @@ public final class InMemoryRepository<T, ID> implements InvocationHandler {
         return new InMemoryRepository<>(idOf, beforeInsert);
     }
 
+    /** What the database does when an existing row is saved again, e.g. increment a {@code @Version}. */
+    public InMemoryRepository<T, ID> onUpdate(Consumer<T> beforeUpdate) {
+        this.beforeUpdate = beforeUpdate;
+        return this;
+    }
+
     /** Registers a query method by name: it receives the stored rows and the call's arguments. */
     public InMemoryRepository<T, ID> query(String methodName, BiFunction<Collection<T>, Object[], Object> query) {
         queries.put(methodName, query);
@@ -63,7 +70,7 @@ public final class InMemoryRepository<T, ID> implements InvocationHandler {
                 new Class<?>[]{repositoryInterface}, this);
     }
 
-    public List<T> rows() {
+    public synchronized List<T> rows() {
         return new ArrayList<>(rows.values());
     }
 
@@ -79,10 +86,11 @@ public final class InMemoryRepository<T, ID> implements InvocationHandler {
 
     @Override
     @SuppressWarnings("unchecked")
-    public Object invoke(Object proxy, Method method, Object[] args) {
+    public synchronized Object invoke(Object proxy, Method method, Object[] args) {
         String name = method.getName();
         switch (name) {
             case "save":
+            case "saveAndFlush":
                 return store((T) args[0]);
             case "saveAll": {
                 List<T> saved = new ArrayList<>();
@@ -154,6 +162,8 @@ public final class InMemoryRepository<T, ID> implements InvocationHandler {
         }
         if (idOf.apply(entity) == null) {
             beforeInsert.accept(entity);
+        } else if (rows.containsKey(idOf.apply(entity))) {
+            beforeUpdate.accept(entity);
         }
         saves++;
         rows.put(idOf.apply(entity), entity);

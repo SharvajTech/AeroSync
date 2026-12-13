@@ -52,6 +52,13 @@ OpenWeatherMap ────┤                                     │   (existi
 | `HYBRID` | runs | on | synthetic + imported + manual |
 | `LIVE` | off (seeders skipped, `POST /api/flights/generate-schedule` answers 409) | on | imported + manual |
 
+Aviationstack (flight status, schedules, actual times and delays by flight
+number) is used in `HYBRID` and `LIVE` mode only, on demand, for flight
+lookups and the real-world evaluation of the delay model. It complements
+OpenSky (aircraft positions) and does not replace it; it never creates or
+changes operational-network flights. See
+[`FLIGHT_STATUS_AND_EVALUATION.md`](FLIGHT_STATUS_AND_EVALUATION.md).
+
 * The demo works with no external API at all: `SYNTHETIC` needs no key.
 * Every record carries its provenance. Flights: `data_origin`
   (`SYNTHETIC`, `IMPORTED`, `MANUAL`), `data_source` (`SYNTHETIC_GENERATOR`,
@@ -236,6 +243,12 @@ flight, and the decision trail (`proposed_at`, `approved_at/by`,
 | `GET` | `/api/airports/{iata}/live-aircraft` | the airport must be in the user's scope (400 invalid code, 404 unknown, 403 outside scope) | aircraft within the vicinity of the airport, with age and staleness |
 | `GET` | `/api/airports/{iata}/weather` | same | latest observation (with age and status) and the forecast steps, separately |
 | `GET` | `/api/health/ready` | public | 200 `UP` when the database answers, 503 `DOWN` otherwise (no details) |
+| `GET` | `/api/flight-status?flight=&date=` | signed in; provider requests by operations roles only; records outside the user's airports → 403 | Aviationstack status (see `FLIGHT_STATUS_AND_EVALUATION.md`) |
+
+`/api/system/status` lists a fourth feed, `FLIGHT_STATUS` (`AVIATIONSTACK`):
+on demand, with the requests used this month (`request_budget`), the time a
+rate limit or used-up quota lifts (`next_attempt_at`) and notes on the
+plan settings. The API key never appears in it.
 
 Existing responses gained fields only (no field was removed or renamed):
 graph nodes (`provenance`, `disruption`), graph responses (`data_mode`,
@@ -314,6 +327,11 @@ All values come from the environment (`.env` with Docker Compose; see
   OpenSky; a shared lock would be needed first.
 * **Crew and gate pools have no source column**; they are synthetic in every
   mode.
+* **Aviationstack's free plan** allows about 100 requests a month and only
+  current flights (historical `flight_date` lookups need a paid plan):
+  AeroSync caches, throttles and counts requests, and outcomes of evaluated
+  flights must be fetched on the day unless `AVIATIONSTACK_HISTORICAL_ENABLED`
+  is set for a plan that includes it.
 * **The ML model knows nine airports.** Flights from the six other network
   airports are encoded as the default airport by the ML service (unchanged
   since Stage 1, see `aerosync-ml/tests`).

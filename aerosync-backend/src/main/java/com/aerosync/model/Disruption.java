@@ -98,9 +98,47 @@ public class Disruption {
     /** Why it was closed without a resolution, for example "condition cleared". */
     private String resolutionNote;
 
-    /** False for advisory disruptions of operational-network flights. */
+    // ── Stage 5: shared network disruptions and propagation ─────────────────
+
+    /** Client- or monitor-supplied key; the same key never creates a second disruption. Not exposed in API responses. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    @Column(name = "idempotency_key", length = 80)
+    private String idempotencyKey;
+
+    /** Username of the controller who reported it (MANUAL source). */
+    @Column(name = "reported_by", length = 64)
+    private String reportedBy;
+
+    /** Propagation through the connected-flight graph; null for single-flight disruptions. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "propagation_status", length = 20)
+    private PropagationStatus propagationStatus;
+
+    @Column(name = "propagation_max_depth")
+    private Integer propagationMaxDepth;
+
+    private LocalDateTime propagatedAt;
+
+    @Column(name = "propagation_note", length = 500)
+    private String propagationNote;
+
+    private LocalDateTime updatedAt;
+
+    /**
+     * True for disruptions of the single-flight resolution engine
+     * ({@code /api/agents}); network disruptions use airport-specific proposals.
+     */
     public boolean isActionable() {
         return flightInstanceId == null;
+    }
+
+    /** A disruption of an operational-network flight (shared, propagated, airport-specific proposals). */
+    public boolean isNetwork() {
+        return flightInstanceId != null;
+    }
+
+    public enum PropagationStatus {
+        PENDING, COMPLETE, FAILED
     }
 
     public enum DisruptionType {

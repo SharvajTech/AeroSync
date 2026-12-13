@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
-export type RouteName = 'dashboard' | 'network' | 'airports' | 'flights' | 'operations' | 'settings';
+export type RouteName = 'dashboard' | 'network' | 'airports' | 'flights' | 'operations' | 'disruptions' | 'evaluation' | 'settings';
 
-export const ROUTES: readonly RouteName[] = ['dashboard', 'network', 'airports', 'flights', 'operations', 'settings'];
+export const ROUTES: readonly RouteName[] = ['dashboard', 'network', 'airports', 'flights', 'operations', 'disruptions', 'evaluation', 'settings'];
 
 export interface Route {
   name: RouteName;

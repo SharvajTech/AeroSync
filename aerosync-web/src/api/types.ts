@@ -337,6 +337,13 @@ export interface Disruption {
   resolution_note?: string | null;
   /** False for advisory disruptions: there is nothing to propose or approve. */
   actionable?: boolean;
+  // Stage 5 (shared network disruptions; absent on others)
+  reported_by?: string | null;
+  propagation_status?: PropagationStatus | null;
+  propagation_max_depth?: number | null;
+  propagated_at?: string | null;
+  propagation_note?: string | null;
+  updated_at?: string | null;
 }
 
 /** GET /api/flights (com.aerosync.model.Flight, the legacy operations flight). */
@@ -432,6 +439,9 @@ export interface FeedInfo {
   consecutive_failures?: number;
   rate_limit_remaining?: number;
   last_run?: FeedRun;
+  /** On-demand feeds with a request allowance (Aviationstack: per calendar month, UTC). */
+  request_budget?: { period: string; used: number; limit: number };
+  notes?: string[];
 }
 
 export interface MonitoringInfo {
@@ -523,4 +533,243 @@ export interface AirportWeather {
   observation_age_minutes?: number;
   forecast?: WeatherReport[];
   note?: string;
+}
+
+// ── Stage 5: shared network disruptions, propagation, proposals, events ────
+
+/** NETWORK: shared disruption of an operational-network flight; SINGLE_FLIGHT: legacy flight with the agent workflow. */
+export type DisruptionWorkflow = 'NETWORK' | 'SINGLE_FLIGHT';
+export type PropagationStatus = 'PENDING' | 'COMPLETE' | 'FAILED';
+export type AirportInvolvement = 'ORIGIN' | 'DEPARTURES' | 'ARRIVALS' | 'DEPARTURES_AND_ARRIVALS';
+export type ProposalGenerationStatus = 'PENDING' | 'GENERATED' | 'NONE_NEEDED' | 'FAILED';
+export type ProposalStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'SUPERSEDED' | 'EXECUTED';
+export type ProposalActionType =
+  | 'DELAY_ADJUSTMENT'
+  | 'AIRCRAFT_SWAP'
+  | 'CONNECTION_HOLD'
+  | 'PASSENGER_REBOOKING'
+  | 'CREW_REALLOCATION'
+  | 'ARRIVAL_REPLAN';
+export type DecisionKind = 'ACCEPTED' | 'REJECTED' | 'EXECUTED' | 'SUPERSEDED';
+
+/** An airport reached by a shared disruption, with what the requesting user may see of its proposals. */
+export interface InvolvedAirport {
+  airport: string;
+  hop: number;
+  involvement: AirportInvolvement;
+  affected_flights: number;
+  max_expected_delay_minutes?: number | null;
+  /** Proposal generation state of that airport. */
+  proposal_status?: ProposalGenerationStatus | null;
+  /** Generation note (only for the user's own airports). */
+  proposal_note?: string | null;
+  /** One of the requesting user's airports. */
+  mine: boolean;
+  can_operate: boolean;
+  /** Counts of the proposals the user may see at that airport (other airports: upstream decisions only). */
+  pending: number;
+  accepted: number;
+  rejected: number;
+  executed: number;
+}
+
+/** GET /api/disruptions?view=summary, GET /api/disruptions/{id}, POST /api/disruptions. */
+export interface NetworkDisruption {
+  id: number;
+  flight_number?: string;
+  /** Operational-network flight (UUID) of a NETWORK disruption. */
+  flight_id?: string;
+  type: string;
+  status: DisruptionStatus;
+  severity?: DisruptionSeverity;
+  confidence?: number;
+  description?: string;
+  delay_minutes?: number;
+  origin_airport?: string;
+  destination_airport?: string;
+  detection_source?: string;
+  detection_rule?: string;
+  reported_by?: string;
+  detected_at?: string;
+  updated_at?: string;
+  workflow: DisruptionWorkflow;
+  propagation_status?: PropagationStatus;
+  propagation_max_depth?: number;
+  propagation_note?: string;
+  affected_flights?: number;
+  airports?: InvolvedAirport[];
+  /** Smallest hop of the user's airports (absent when only seen through one of their flights). */
+  my_hop?: number;
+  pending_for_me: number;
+  decisions_visible: number;
+  /** True only for legacy single-flight disruptions handled by the agent workflow. */
+  actionable: boolean;
+}
+
+/** A decision about a propagated flight that the user may see. */
+export interface FlightDecision {
+  proposal_id: number;
+  airport: string;
+  hop: number;
+  action_type: ProposalActionType;
+  title: string;
+  status: ProposalStatus;
+}
+
+export interface PropagatedFlight {
+  flight_id: string;
+  flight_number: string;
+  origin: string;
+  destination: string;
+  scheduled_departure: string;
+  scheduled_arrival: string;
+  status: string;
+  recorded_delay_minutes?: number | null;
+  expected_delay_minutes: number;
+  hop: number;
+  parent_flight_id?: string | null;
+  dependency_type?: DependencyType | null;
+  /** Flight ids from the root to this flight. */
+  path: string[];
+  slack_minutes?: number | null;
+  path_impact_weight: number;
+  impact_note?: string | null;
+  aircraft_registration?: string | null;
+  aircraft_type?: string | null;
+  decisions: FlightDecision[];
+}
+
+export interface PropagationEdge {
+  dependency_id: string;
+  source_flight_id: string;
+  target_flight_id: string;
+  type: DependencyType;
+  impact_weight: number;
+  minimum_connection_minutes?: number | null;
+}
+
+/** GET /api/disruptions/{id}/propagation */
+export interface PropagationTree {
+  disruption_id: number;
+  root_flight_id: string;
+  max_depth: number;
+  propagation_status: PropagationStatus;
+  propagation_note?: string | null;
+  flights: PropagatedFlight[];
+  edges: PropagationEdge[];
+  airports: InvolvedAirport[];
+}
+
+export interface ProposalConstraint {
+  name: string;
+  /** OK, NOT_AVAILABLE, UNKNOWN, ESTIMATE, INFO, ... */
+  status: string;
+  detail: string;
+}
+
+/** An upstream decision a proposal was generated with. */
+export interface UpstreamDecisionRef {
+  proposal_id: number;
+  airport: string;
+  hop: number;
+  action_type: ProposalActionType;
+  title: string;
+  status: ProposalStatus;
+  decided_by?: string | null;
+  decided_at?: string | null;
+}
+
+/** GET /api/disruptions/{id}/proposals, POST /api/proposals/{id}/accept|reject|execute. */
+export interface NetworkProposal {
+  id: number;
+  disruption_id: number;
+  airport: string;
+  hop: number;
+  revision: number;
+  action_type: ProposalActionType;
+  title: string;
+  reason: string;
+  affected_flight_ids: string[];
+  expected_impact: Record<string, unknown>;
+  trade_offs: string[];
+  constraints: ProposalConstraint[];
+  upstream_decisions: UpstreamDecisionRef[];
+  planned_changes: Record<string, unknown>;
+  /** False: advisory only; AeroSync cannot carry it out. */
+  executable: boolean;
+  status: ProposalStatus;
+  /** Sent back with accept/reject/execute (optimistic locking). */
+  version: number;
+  created_at: string;
+  updated_at?: string | null;
+  decided_at?: string | null;
+  decided_by?: string | null;
+  decision_reason?: string | null;
+  executed_at?: string | null;
+  executed_by?: string | null;
+  superseded_at?: string | null;
+  superseded_reason?: string | null;
+  can_decide: boolean;
+  can_execute: boolean;
+}
+
+/** GET /api/disruptions/{id}/history item. */
+export interface ProposalDecisionRecord {
+  id: number;
+  proposal_id: number;
+  proposal_title: string;
+  action_type: ProposalActionType;
+  airport: string;
+  hop: number;
+  decision: DecisionKind;
+  actor: string;
+  reason?: string | null;
+  proposal_version: number;
+  created_at: string;
+}
+
+export interface Page<T> {
+  items: T[];
+  page: number;
+  size: number;
+  total: number;
+}
+
+export type OperationalEventType =
+  | 'DISRUPTION_CREATED'
+  | 'DISRUPTION_PROPAGATED'
+  | 'PROPAGATION_UPDATED'
+  | 'PROPAGATION_FAILED'
+  | 'DISRUPTION_STATUS_CHANGED'
+  | 'PROPOSALS_GENERATED'
+  | 'PROPOSAL_GENERATION_FAILED'
+  | 'PROPOSALS_SUPERSEDED'
+  | 'PROPOSAL_ACCEPTED'
+  | 'PROPOSAL_REJECTED'
+  | 'PROPOSAL_EXECUTED'
+  | 'DECISION_SUPERSEDED';
+
+/** A persisted operational event (activity feed and real-time stream). */
+export interface OperationalEvent {
+  id: number;
+  type: OperationalEventType | string;
+  disruption_id?: number | null;
+  proposal_id?: number | null;
+  airport?: string | null;
+  hop?: number | null;
+  actor?: string | null;
+  summary: string;
+  payload?: Record<string, unknown> | null;
+  created_at: string;
+}
+
+/** POST /api/disruptions body (network flights). */
+export interface ReportNetworkDisruptionRequest {
+  flight_id: string;
+  type: DisruptionType;
+  delay_minutes: number;
+  severity?: DisruptionSeverity;
+  description?: string;
+  /** Same key on a retry: the backend returns the disruption it already created. */
+  idempotency_key: string;
 }

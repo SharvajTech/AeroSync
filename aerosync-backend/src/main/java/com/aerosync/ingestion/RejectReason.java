@@ -25,5 +25,7 @@ public enum RejectReason {
     /** A leg with the same flight number, date and origin exists from another source (e.g. synthetic). */
     LEG_EXISTS_FROM_OTHER_SOURCE,
     /** A second external record for a leg that was already imported. */
-    DUPLICATE_LEG
+    DUPLICATE_LEG,
+    /** The provider answered with a record of another flight number than the one asked for. */
+    OTHER_FLIGHT
 }

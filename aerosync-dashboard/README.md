@@ -8,6 +8,18 @@ system, not a production operations UI.
 Flight -> Delay ML -> GNN Cascade -> Constraint Engine -> RAG -> LLM Explanation -> Human Approval
 ```
 
+> **Stage 5:** the React dashboard (`aerosync-web`, http://localhost:3000) is
+> the operator dashboard. Flight monitoring, search and filters, status and
+> delays, the connected-flight graph, reporting and monitoring disruptions,
+> cascading (two-hop) analysis across airports, airport-specific proposals,
+> accept/reject/execute with history, operator activity, data source and
+> freshness all live there, on the shared PostgreSQL records. This dashboard
+> stays (Docker Compose still starts it on port 8502) for the views React does
+> not have yet: delay prediction with SHAP factors, the GNN cascade-risk model
+> and the RAG evidence preview. It will be retired once those exist in React.
+> Its legacy flights (`/api/flights`, agent workflow) are separate from the
+> operational network's shared disruptions.
+
 ## Two integration modes (visible in the sidebar, always)
 
 Most panels work **with no other service running** — the dashboard imports

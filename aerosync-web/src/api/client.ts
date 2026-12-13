@@ -6,6 +6,7 @@ export type ApiErrorKind =
   | 'unauthorized'
   | 'forbidden'
   | 'not_found'
+  | 'conflict'
   | 'rate_limited'
   | 'server'
   | 'http'
@@ -47,6 +48,16 @@ export function configureAuth(hooks: AuthHooks): void {
   authHooks = hooks;
 }
 
+/** The current session token (for the event stream, which does not go through {@link getJson}). */
+export function currentToken(): string | null {
+  return authHooks.token();
+}
+
+/** Ends the session after a 401 outside {@link getJson}/{@link postJson} (the event stream). */
+export function reportUnauthorized(error: ApiError): void {
+  authHooks.onUnauthorized(error);
+}
+
 export type QueryValue = string | number | boolean | null | undefined;
 
 export function buildUrl(path: string, params: Record<string, QueryValue> = {}, baseUrl = apiBaseUrl()): string {
@@ -57,17 +68,18 @@ export function buildUrl(path: string, params: Record<string, QueryValue> = {}, 
   return `${baseUrl}${path}${query ? `?${query}` : ''}`;
 }
 
-function kindForStatus(status: number): ApiErrorKind {
+export function kindForStatus(status: number): ApiErrorKind {
   if (status === 400) return 'bad_request';
   if (status === 401) return 'unauthorized';
   if (status === 403) return 'forbidden';
   if (status === 404) return 'not_found';
+  if (status === 409) return 'conflict';
   if (status === 429) return 'rate_limited';
   if (status >= 500) return 'server';
   return 'http';
 }
 
-async function errorBody(response: Response): Promise<{ message: string; code: string | null }> {
+export async function errorBody(response: Response): Promise<{ message: string; code: string | null }> {
   const fallback = { message: `HTTP ${response.status}`, code: null };
   try {
     const text = await response.text();
@@ -182,6 +194,8 @@ export function describeError(error: unknown): { title: string; detail: string }
         return { title: 'Not found', detail: error.message };
       case 'forbidden':
         return { title: 'Not authorized', detail: error.message };
+      case 'conflict':
+        return { title: conflictTitle(error.code), detail: error.message };
       case 'unauthorized':
         return {
           title: error.code === 'token_expired' ? 'Session expired' : 'Sign-in required',
@@ -204,4 +218,22 @@ export function describeError(error: unknown): { title: string; detail: string }
     }
   }
   return { title: 'Something went wrong', detail: error instanceof Error ? error.message : String(error) };
+}
+
+/** Headline for a 409 from the decision workflow (the backend `code` says what changed). */
+export function conflictTitle(code: string | null): string {
+  switch (code) {
+    case 'version_conflict':
+      return 'Changed by another operator';
+    case 'stale_proposal':
+      return 'Proposal out of date';
+    case 'invalid_state':
+      return 'Already decided';
+    case 'flight_changed':
+      return 'Flight changed since the proposal';
+    case 'idempotency_conflict':
+      return 'Report key already used';
+    default:
+      return 'Conflict';
+  }
 }

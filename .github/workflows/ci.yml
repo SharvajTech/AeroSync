@@ -27,9 +27,16 @@ concurrency:
 
 jobs:
   backend:
-    name: Backend (Java 17, Maven)
+    name: Backend (Java ${{ matrix.java }}, Maven)
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # The code targets Java 17 (pom.xml java.version). 17 is the JDK of the
+        # Docker build stage and runtime image; 21 is the JDK developers use.
+        # Both must compile and pass every test.
+        java: ['17', '21']
     defaults:
       run:
         working-directory: aerosync-backend
@@ -55,7 +62,7 @@ jobs:
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
-          java-version: '17'          # same JDK as the Docker build stage
+          java-version: ${{ matrix.java }}
           cache: maven
           cache-dependency-path: aerosync-backend/pom.xml
       - name: Compile, test and package
@@ -67,7 +74,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v5
         with:
-          name: backend-test-reports
+          name: backend-test-reports-java${{ matrix.java }}
           path: aerosync-backend/target/surefire-reports/
           retention-days: 7
 
@@ -147,8 +154,20 @@ jobs:
           context: aerosync-web
           file: aerosync-web/Dockerfile
           push: false
+          load: true
+          tags: aerosync-web:ci
           cache-from: type=gha,scope=web
           cache-to: type=gha,mode=max,scope=web
+      - name: Check the web server configuration (API proxy and real-time event stream)
+        # The image's entrypoint renders the template with BACKEND_UPSTREAM; "backend"
+        # only has to resolve for the syntax check.
+        run: |
+          docker run --rm --add-host backend:127.0.0.1 aerosync-web:ci nginx -T > nginx-config.txt 2>&1 || { cat nginx-config.txt; exit 1; }
+          grep -q "test is successful" nginx-config.txt
+          awk '/location = \/api\/events\/stream/,/}/' nginx-config.txt > sse-location.txt
+          for setting in "proxy_pass http://backend:8080" "proxy_buffering off" "proxy_cache off" "proxy_read_timeout 1h" 'proxy_set_header Connection ""'; do
+            grep -qF "$setting" sse-location.txt || { echo "missing in the event-stream location: $setting"; cat sse-location.txt; exit 1; }
+          done
       - name: Build ML image
         uses: docker/build-push-action@v6
         with:

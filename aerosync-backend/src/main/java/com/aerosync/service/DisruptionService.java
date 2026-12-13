@@ -6,10 +6,10 @@ import com.aerosync.model.Disruption;
 import com.aerosync.model.Disruption.*;
 import com.aerosync.model.Flight;
 import com.aerosync.monitoring.SeverityRules;
+import com.aerosync.repository.DisruptionAirportRepository;
 import com.aerosync.repository.DisruptionRepository;
 import com.aerosync.repository.FlightRepository;
 import com.aerosync.security.AirportScope;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
@@ -17,7 +17,6 @@ import java.util.*;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class DisruptionService {
 
     /** {@code detection_source} of a disruption a controller reported. */
@@ -32,6 +31,22 @@ public class DisruptionService {
     private final DisruptionRepository disruptionRepository;
     private final FlightRepository     flightRepository;
     private final DataSourcePolicy     dataSourcePolicy;
+    /** Stage 5: airports reached by a shared disruption (null in tests that predate it). */
+    private final DisruptionAirportRepository disruptionAirportRepository;
+
+    public DisruptionService(DisruptionRepository disruptionRepository, FlightRepository flightRepository,
+                             DataSourcePolicy dataSourcePolicy) {
+        this(disruptionRepository, flightRepository, dataSourcePolicy, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public DisruptionService(DisruptionRepository disruptionRepository, FlightRepository flightRepository,
+                             DataSourcePolicy dataSourcePolicy, DisruptionAirportRepository disruptionAirportRepository) {
+        this.disruptionRepository = disruptionRepository;
+        this.flightRepository = flightRepository;
+        this.dataSourcePolicy = dataSourcePolicy;
+        this.disruptionAirportRepository = disruptionAirportRepository;
+    }
 
     // Get all disruptions (of the records served in the configured data mode)
     public List<Disruption> getAllDisruptions() {
@@ -52,6 +67,11 @@ public class DisruptionService {
         return visible(disruptionRepository.findAll(), scope);
     }
 
+    /** Whether the scope may see this disruption (same rules as the lists). */
+    public boolean isVisible(Disruption disruption, AirportScope scope) {
+        return !visible(List.of(disruption), scope).isEmpty();
+    }
+
     public List<Disruption> getActiveDisruptions(AirportScope scope) {
         return visible(disruptionRepository.findByStatus(DisruptionStatus.DETECTED), scope);
     }
@@ -60,11 +80,17 @@ public class DisruptionService {
      * The disruptions a scope may see, in the configured data mode. The
      * airports stored on the disruption decide; rows written before Stage 4
      * have none and fall back to their flight in the {@code flights} table
-     * (no flight: visible to system callers only).
+     * (no flight: visible to system callers only). Stage 5: a shared
+     * disruption is also visible at every airport it propagated to.
      */
     private List<Disruption> visible(List<Disruption> disruptions, AirportScope scope) {
         if (disruptions.isEmpty() || (!scope.isUnrestricted() && scope.airports().isEmpty())) {
             return scope.isUnrestricted() ? disruptions : List.of();
+        }
+        java.util.Set<Long> propagatedHere = java.util.Set.of();
+        if (disruptionAirportRepository != null && !scope.isUnrestricted()) {
+            propagatedHere = new java.util.HashSet<>(
+                    disruptionAirportRepository.findDisruptionIdsByAirportCodeIn(scope.airports()));
         }
         Map<String, Flight> flights = null;
         List<Disruption> result = new ArrayList<>(disruptions.size());
@@ -91,7 +117,8 @@ public class DisruptionService {
             if (!dataSourcePolicy.serves(dataOrigin)) {
                 continue;
             }
-            if (scope.isUnrestricted() || (origin != null && scope.canView(origin, destination))) {
+            if (scope.isUnrestricted() || (origin != null && scope.canView(origin, destination))
+                    || propagatedHere.contains(disruption.getId())) {
                 result.add(disruption);
             }
         }

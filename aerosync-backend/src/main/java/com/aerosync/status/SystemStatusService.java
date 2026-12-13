@@ -9,6 +9,8 @@ import com.aerosync.dto.status.SystemStatusDto.FeedCountersDto;
 import com.aerosync.dto.status.SystemStatusDto.FeedDto;
 import com.aerosync.dto.status.SystemStatusDto.FeedRunDto;
 import com.aerosync.dto.status.SystemStatusDto.MonitoringDto;
+import com.aerosync.dto.status.SystemStatusDto.RequestBudgetDto;
+import com.aerosync.flightstatus.FlightStatusService;
 import com.aerosync.ingestion.FeedState;
 import com.aerosync.ingestion.IngestionRunRecorder;
 import com.aerosync.ingestion.IngestionSettings;
@@ -56,6 +58,7 @@ public class SystemStatusService {
     private final BackgroundJobs backgroundJobs;
     private final Clock clock;
     private final Duration monitorInterval;
+    private FlightStatusService flightStatus;
 
     public SystemStatusService(DataSourcePolicy dataSourcePolicy, DependencyProbe probe,
                                OpenSkyIngestionJob openSky, IngestionSettings ingestionSettings,
@@ -74,24 +77,34 @@ public class SystemStatusService {
         this.monitorInterval = Duration.ofMillis(monitorIntervalMs);
     }
 
+    /** Optional: the Aviationstack flight-status feed (absent in slices of the application context). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFlightStatusService(FlightStatusService flightStatus) {
+        this.flightStatus = flightStatus;
+    }
+
     public SystemStatusDto status() {
         Instant now = clock.instant();
         DataSourceMode mode = dataSourcePolicy.mode();
+        List<FeedDto> feeds = new java.util.ArrayList<>(List.of(
+                openSkyFeed(OpenSkyIngestionJob.FEED_STATES, openSky.statesFeed(), openSky.active(),
+                        "Live aircraft positions near the network's airports", now,
+                        ingestionSettings.statesPollInterval()),
+                openSkyFeed(OpenSkyIngestionJob.FEED_FLIGHT_LEGS, openSky.flightLegsFeed(),
+                        openSky.flightLegsActive(),
+                        "Flights of previous days (OpenSky derives them in a nightly batch)", now,
+                        ingestionSettings.flightLegsInterval()),
+                weatherFeed(now)));
+        if (flightStatus != null) {
+            feeds.add(flightStatusFeed(now));
+        }
         return new SystemStatusDto(
                 now,
                 mode,
                 describe(mode),
                 component(probe.database()),
                 component(probe.mlService()),
-                List.of(
-                        openSkyFeed(OpenSkyIngestionJob.FEED_STATES, openSky.statesFeed(), openSky.active(),
-                                "Live aircraft positions near the network's airports", now,
-                                ingestionSettings.statesPollInterval()),
-                        openSkyFeed(OpenSkyIngestionJob.FEED_FLIGHT_LEGS, openSky.flightLegsFeed(),
-                                openSky.flightLegsActive(),
-                                "Flights of previous days (OpenSky derives them in a nightly batch)", now,
-                                ingestionSettings.flightLegsInterval()),
-                        weatherFeed(now)),
+                List.copyOf(feeds),
                 monitoring(now));
     }
 
@@ -161,6 +174,49 @@ public class SystemStatusService {
                 weather.lastSuccessAt(), weather.lastAttemptAt(),
                 weather.configured() ? weather.lastError() : "No API key configured (WEATHER_API_KEY)",
                 weather.refreshInterval().getSeconds(), null, null, null, null, null);
+    }
+
+    /** Aviationstack: on demand (lookups and evaluation outcomes), limited by a monthly request budget. */
+    private FeedDto flightStatusFeed(Instant now) {
+        FlightStatusService.FeedStatus feed = flightStatus.status();
+        String status;
+        String error = feed.lastError();
+        if (!feed.modeAllows()) {
+            status = DISABLED;
+            error = "Not fetched in data mode " + dataSourcePolicy.mode();
+        } else if (!feed.enabled()) {
+            status = DISABLED;
+            error = "Switched off by configuration (AVIATIONSTACK_ENABLED=false)";
+        } else if (!feed.configured()) {
+            status = UNCONFIGURED;
+            error = "No API key configured (AVIATIONSTACK_API_KEY)";
+        } else if (feed.blockedUntil() != null || feed.requestsThisMonth() >= feed.monthlyBudget()) {
+            status = RATE_LIMITED;
+            if (error == null) {
+                error = feed.blockedUntil() != null ? "Requests paused until " + feed.blockedUntil()
+                        : "Monthly request budget of " + feed.monthlyBudget() + " used";
+            }
+        } else if (feed.lastError() != null) {
+            status = FAILING;
+        } else if (feed.lastSuccessAt() == null) {
+            status = WAITING;
+        } else {
+            status = LIVE;
+        }
+        boolean active = feed.modeAllows() && feed.enabled() && feed.configured();
+        List<String> notes = new java.util.ArrayList<>();
+        notes.add("Fetched on demand (flight lookups and evaluation outcomes), not polled; a stored status is reused for "
+                + feed.cacheTtl().toMinutes() + " min");
+        notes.add(feed.historicalEnabled() ? "Historical lookups (flight_date) enabled"
+                : "Historical lookups off: only current flights can be fetched (AVIATIONSTACK_HISTORICAL_ENABLED)");
+        Optional<IngestionRun> latest = runs.latest(DataSources.AVIATIONSTACK, FlightStatusService.FEED);
+        return new FeedDto(FlightStatusService.FEED, DataSources.AVIATIONSTACK,
+                "Flight status, scheduled/estimated/actual times and delays (Aviationstack)", status, active, null,
+                feed.lastSuccessAt(), feed.lastAttemptAt(), error, null, feed.blockedUntil(),
+                null, active ? (int) Math.max(0, feed.monthlyBudget() - feed.requestsThisMonth()) : null,
+                latest.map(SystemStatusService::run).orElse(null), null,
+                feed.configured() ? new RequestBudgetDto("MONTH_UTC", feed.requestsThisMonth(), feed.monthlyBudget())
+                        : null, List.copyOf(notes));
     }
 
     private MonitoringDto monitoring(Instant now) {

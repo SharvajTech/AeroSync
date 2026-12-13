@@ -32,6 +32,7 @@ const FEED_NAMES: Record<string, string> = {
   LIVE_STATES: 'Live aircraft',
   FLIGHT_LEGS: 'Flight records',
   WEATHER: 'Weather',
+  FLIGHT_STATUS: 'Flight status',
 };
 
 export function feedName(feed: string): string {
@@ -137,6 +138,7 @@ const SOURCE_LABELS: Record<string, string> = {
   EXTERNAL_IMPORT: 'External import',
   OPENSKY: 'OpenSky',
   OPENWEATHERMAP: 'OpenWeatherMap',
+  AVIATIONSTACK: 'Aviationstack',
 };
 
 /** Human name of a data source; unknown sources are shown as they are. */

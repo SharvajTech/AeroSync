@@ -9,12 +9,15 @@ import { useBackendStatus, type BackendStatus } from './hooks/useBackendStatus';
 import { formatHash, useHashRoute } from './hooks/useHashRoute';
 import { AirportsPage } from './pages/AirportsPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { DisruptionsPage } from './pages/DisruptionsPage';
+import { EvaluationPage } from './pages/EvaluationPage';
 import { FlightsPage } from './pages/FlightsPage';
 import { LoginPage, SplashScreen } from './pages/LoginPage';
 import { NetworkGraphPage } from './pages/NetworkGraphPage';
 import { OperationsPage } from './pages/OperationsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { AirportProvider, useAirport } from './state/AirportContext';
+import { LiveEventsProvider } from './state/LiveEvents';
 import { OperatingDateProvider, useOperatingDate } from './state/OperatingDate';
 import { SystemStatusProvider } from './state/SystemStatus';
 
@@ -36,6 +39,12 @@ function Shell({ status, expiresAt, onLogout }: { status: BackendStatus; expires
       break;
     case 'operations':
       page = <OperationsPage params={route.params} navigate={navigate} />;
+      break;
+    case 'disruptions':
+      page = <DisruptionsPage params={route.params} navigate={navigate} />;
+      break;
+    case 'evaluation':
+      page = <EvaluationPage />;
       break;
     case 'settings':
       page = <SettingsPage status={status} />;
@@ -89,7 +98,10 @@ export function Root({ storage }: { storage: KeyValueStorage }) {
     <AirportProvider key={user.user_id} user={user} storage={storage}>
       <OperatingDateProvider>
         <SystemStatusProvider>
-          <Shell status={status} expiresAt={expiresAt} onLogout={logout} />
+          {/* One real-time event stream per signed-in user. */}
+          <LiveEventsProvider>
+            <Shell status={status} expiresAt={expiresAt} onLogout={logout} />
+          </LiveEventsProvider>
         </SystemStatusProvider>
       </OperatingDateProvider>
     </AirportProvider>

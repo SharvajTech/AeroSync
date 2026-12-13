@@ -50,7 +50,26 @@ public record SystemStatusDto(
             Integer consecutiveFailures,
             Integer rateLimitRemaining,
             FeedRunDto lastRun,
-            FeedCountersDto sinceStart) {
+            FeedCountersDto sinceStart,
+            RequestBudgetDto requestBudget,
+            List<String> notes) {
+
+        public FeedDto(String feed, String dataSource, String description, String status, boolean enabled,
+                       Boolean authenticated, Instant lastSuccessAt, Instant lastAttemptAt, String lastError,
+                       Long intervalSeconds, Instant nextAttemptAt, Integer consecutiveFailures,
+                       Integer rateLimitRemaining, FeedRunDto lastRun, FeedCountersDto sinceStart) {
+            this(feed, dataSource, description, status, enabled, authenticated, lastSuccessAt, lastAttemptAt,
+                    lastError, intervalSeconds, nextAttemptAt, consecutiveFailures, rateLimitRemaining, lastRun,
+                    sinceStart, null, null);
+        }
+    }
+
+    /**
+     * Requests an on-demand feed may still make (for example Aviationstack's monthly allowance).
+     *
+     * @param period the budget period, e.g. {@code MONTH_UTC}
+     */
+    public record RequestBudgetDto(String period, long used, int limit) {
     }
 
     /** What the most recent recorded run of a feed did. */

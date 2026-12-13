@@ -147,6 +147,7 @@ export function OperationsPage({ params, navigate }: { params: Record<string, st
           airport={iata}
           canOperate={user.can_operate}
           onViewFlight={(flightId) => navigate('network', { flight: flightId, view: 'affected' })}
+          onOpenShared={(disruptionId) => navigate('disruptions', { id: String(disruptionId) })}
         />
       )}
     </>

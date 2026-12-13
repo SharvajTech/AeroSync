@@ -9,6 +9,7 @@ import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
+import java.util.Collection;
 import java.util.Optional;
 import java.util.UUID;
 
@@ -28,8 +29,14 @@ public interface IngestionRunRepository extends JpaRepository<IngestionRun, UUID
     long sumApiCallsSince(@Param("dataSource") String dataSource, @Param("feed") String feed,
                           @Param("since") Instant since);
 
+    /**
+     * Deletes runs older than {@code before}, except that runs of the {@code budgeted} sources are kept back to
+     * {@code budgetedBefore}: their API calls are what a monthly request budget is counted from.
+     */
     @Transactional
     @Modifying
-    @Query("delete from IngestionRun r where r.startedAt < :before")
-    int deleteOlderThan(@Param("before") Instant before);
+    @Query("delete from IngestionRun r where r.startedAt < :before "
+            + "and (r.dataSource not in :budgeted or r.startedAt < :budgetedBefore)")
+    int deleteOlderThan(@Param("before") Instant before, @Param("budgeted") Collection<String> budgeted,
+                        @Param("budgetedBefore") Instant budgetedBefore);
 }

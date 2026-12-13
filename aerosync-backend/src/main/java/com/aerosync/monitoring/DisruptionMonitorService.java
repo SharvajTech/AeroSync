@@ -59,6 +59,8 @@ public class DisruptionMonitorService {
     private final Clock clock;
 
     private volatile MonitorCycleResult lastResult;
+    /** Stage 5: propagation workflow for network detections; null keeps the Stage 4 behaviour. */
+    private NetworkDisruptionHandoff handoff;
 
     public DisruptionMonitorService(FlightRepository flightRepository, DisruptionRepository disruptionRepository,
                                     WeatherService weatherService, NetworkMonitorReader networkReader,
@@ -70,6 +72,11 @@ public class DisruptionMonitorService {
         this.dataSourcePolicy = dataSourcePolicy;
         this.settings = settings;
         this.clock = clock;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setNetworkHandoff(NetworkDisruptionHandoff handoff) {
+        this.handoff = handoff;
     }
 
     /** The outcome of the most recent cycle; null before the first one. */
@@ -124,6 +131,15 @@ public class DisruptionMonitorService {
             }
         }
 
+        // Stage 5 hand-off of network flights, unless propagation is switched off.
+        NetworkDisruptionHandoff handoff = this.handoff != null && this.handoff.active() ? this.handoff : null;
+        Set<java.util.UUID> covered = Set.of();
+        if (handoff != null) {
+            List<java.util.UUID> networkFlights = detections.stream().map(Detection::flightInstanceId)
+                    .filter(java.util.Objects::nonNull).distinct().toList();
+            covered = networkFlights.isEmpty() ? Set.of() : handoff.coveredFlights(networkFlights);
+        }
+
         int opened = 0;
         int refreshed = 0;
         int suppressed = 0;
@@ -137,6 +153,11 @@ public class DisruptionMonitorService {
                 continue;
             }
             boolean legacyFlight = detection.flightInstanceId() == null;
+            if (!legacyFlight && handoff != null
+                    && (!handoff.isRootRule(detection.rule()) || covered.contains(detection.flightInstanceId()))) {
+                suppressed++;       // a consequence that propagation computes, or already covered by a shared disruption
+                continue;
+            }
             if (legacyFlight && flightsWithOpenDisruption.contains(detection.flightId())) {
                 suppressed++;       // the flight is already being handled
                 continue;
@@ -147,7 +168,8 @@ public class DisruptionMonitorService {
                 suppressed++;
                 continue;
             }
-            if (open(detection, now)) {
+            boolean created = !legacyFlight && handoff != null ? handoff.open(detection) : open(detection, now);
+            if (created) {
                 opened++;
                 if (legacyFlight) {
                     flightsWithOpenDisruption.add(detection.flightId());

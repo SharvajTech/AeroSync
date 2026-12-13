@@ -7,6 +7,24 @@ server {
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "same-origin" always;
 
+    # Real-time operational events (Server-Sent Events): no buffering, long reads.
+    location = /api/events/stream {
+        proxy_pass ${BACKEND_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header Connection "";
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;
+        proxy_cache off;
+        # The backend closes each stream after 15 minutes and sends a keep-alive comment
+        # every 20 s; the client reconnects with Last-Event-ID.
+        proxy_read_timeout 1h;
+        # add_header here replaces the server-level headers, so repeat them.
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Referrer-Policy "same-origin" always;
+    }
+
     # Backend API (same origin for the browser, so no CORS needed).
     location /api/ {
         proxy_pass ${BACKEND_UPSTREAM};

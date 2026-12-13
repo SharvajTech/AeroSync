@@ -60,12 +60,21 @@ services:
       OPENSKY_CLIENT_ID: ${OPENSKY_CLIENT_ID:-}
       OPENSKY_CLIENT_SECRET: ${OPENSKY_CLIENT_SECRET:-}
       OPENSKY_STATES_POLL_SECONDS: ${OPENSKY_STATES_POLL_SECONDS:-300}
+      # Aviationstack flight status (LIVE/HYBRID). Set the key in .env, never here.
+      AVIATIONSTACK_API_KEY: ${AVIATIONSTACK_API_KEY:-}
+      AVIATIONSTACK_MONTHLY_REQUEST_BUDGET: ${AVIATIONSTACK_MONTHLY_REQUEST_BUDGET:-100}
+      AVIATIONSTACK_HISTORICAL_ENABLED: ${AVIATIONSTACK_HISTORICAL_ENABLED:-false}
+      AVIATIONSTACK_HISTORICAL_WINDOW_DAYS: ${AVIATIONSTACK_HISTORICAL_WINDOW_DAYS:-90}
+      AEROSYNC_EVALUATION_ENABLED: ${AEROSYNC_EVALUATION_ENABLED:-true}
+      AEROSYNC_EVALUATION_DELAY_THRESHOLD_MINUTES: ${AEROSYNC_EVALUATION_DELAY_THRESHOLD_MINUTES:-15}
       AEROSYNC_MONITORING_ENABLED: ${AEROSYNC_MONITORING_ENABLED:-true}
       AEROSYNC_LOG_LEVEL: ${AEROSYNC_LOG_LEVEL:-INFO}
+      # Stage 5: how many dependency hops a disruption propagates (0..4).
+      AEROSYNC_PROPAGATION_MAX_DEPTH: ${AEROSYNC_PROPAGATION_MAX_DEPTH:-2}
       # Development-only demo accounts (off unless enabled in .env; no default password).
       AEROSYNC_DEMO_USERS_ENABLED: ${AEROSYNC_DEMO_USERS_ENABLED:-false}
       AEROSYNC_DEMO_PASSWORD: ${AEROSYNC_DEMO_PASSWORD:-}
-      AEROSYNC_DEMO_USERS: "${AEROSYNC_DEMO_USERS:-bom.ops=BOM:OPERATIONS_CONTROLLER;del.ops=DEL:OPERATIONS_CONTROLLER;network.ops=BOM,DEL,BLR,HYD:OPERATIONS_CONTROLLER;bom.viewer=BOM:OPERATIONS_VIEWER}"
+      AEROSYNC_DEMO_USERS: "${AEROSYNC_DEMO_USERS:-bom.ops=BOM:OPERATIONS_CONTROLLER;blr.ops=BLR:OPERATIONS_CONTROLLER;del.ops=DEL:OPERATIONS_CONTROLLER;network.ops=BOM,DEL,BLR,HYD:OPERATIONS_CONTROLLER;bom.viewer=BOM:OPERATIONS_VIEWER}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -87,6 +96,10 @@ services:
       backend:
         condition: service_started
 
+  # Streamlit dashboard. Since Stage 5 the React dashboard (web, port 3000) is
+  # the operator dashboard for flights, shared disruptions, proposals and
+  # decisions. This one stays until its remaining views (ML delay prediction
+  # with SHAP factors, GNN cascade risk, RAG evidence preview) exist in React.
   dashboard:
     restart: unless-stopped
     build:

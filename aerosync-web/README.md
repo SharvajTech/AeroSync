@@ -98,6 +98,8 @@ uses `npm ci`.
 | `#/airports` | Searchable airport list with daily movements and dependency counts |
 | `#/flights` | Flight instances of the date; filters for airport, status, delay status and airline |
 | `#/operations?airport=BLR` | Departures/arrivals board, gates and disruptions of one of your airports |
+| `#/disruptions` | Shared disruptions reaching the selected airport (reported there or propagated from other airports), report form, operator activity |
+| `#/disruptions?id=42` | One shared disruption: summary, airports and hops, connected-flight diagram, your airport's proposals, upstream decisions, local impact, approval history, activity |
 | `#/settings` | Signed-in account, connection, data window and data origin information |
 
 The operating date (top bar) applies to every page. It starts at the backend's
@@ -161,6 +163,81 @@ Polling pauses while the browser tab is hidden. Live endpoints are never
 cached and always ask for one airport of the user; switching airports drops
 the previous airport's data.
 
+## Shared disruptions and live updates (Stage 5)
+
+See `aerosync-backend/docs/SHARED_DISRUPTIONS.md` for the backend side.
+
+- **Disruptions page**: a disruption reported on a departure of your airport
+  (form with a one-time idempotency key, so a double click reports once)
+  propagates through the recorded flight dependencies up to the configured
+  depth (two hops by default). The list shows, per disruption, the airports
+  reached with their hop, the hop of the selected airport and how many
+  proposals wait for you.
+- **Detail**: the airports table; a diagram with one column per hop (and a
+  dashed column for the first hop that is *not* propagated) and directed edges
+  coloured by dependency type; the flights table with slack, expected delay and
+  decisions; per own airport, its proposals (action, flights, reason, expected
+  impact, trade-offs, constraints checked, upstream decisions assumed, status,
+  revision). Controllers **Accept** after a confirmation that says accepting
+  does not execute anything or approve other airports' proposals, **Reject**
+  with a required reason, and **Execute** accepted proposals AeroSync can carry
+  out; advisory proposals are labelled as such and have no Execute. Each
+  request shows its own progress and result; a 409 (someone else decided
+  first, the proposal is out of date) is shown as a conflict and the latest
+  state is loaded. Superseded proposals are kept, collapsed, for the audit
+  trail. Viewers see everything read-only.
+- **Upstream decisions** of airports nearer the origin, the **local impact**
+  (your departures and arrivals among the propagated flights), the **approval
+  history** (including rejections and supersessions) and the **activity**
+  (paged, from the database).
+- **Dashboard**: active shared disruptions, proposals awaiting you, recorded
+  decisions and recent activity of the selected airport.
+- **Live updates**: one Server-Sent Events connection per signed-in session
+  (`src/realtime/eventStream.ts`, read with `fetch` so the token stays in the
+  `Authorization` header). The indicator shows Live / Reconnecting; after a
+  reconnect (exponential back-off, `Last-Event-ID`) the open views re-read
+  their data, so nothing depends on having received every event. Events only
+  tell a view *when* to reload; what it shows always comes from the REST API.
+
+## Model evaluation
+
+See `aerosync-backend/docs/FLIGHT_STATUS_AND_EVALUATION.md` for the backend side.
+
+- **Model Evaluation page** (`#/evaluation`): look up a flight's status from
+  Aviationstack (values the provider did not report are labelled *Not
+  reported*), record a pre-departure prediction (operations roles), fetch
+  outcomes, and read the real-world metrics.
+  - Every lookup clears the previous result, error and messages first; an
+    invalid flight number shows only the input error; a second submit while a
+    lookup runs is ignored (`utils/evaluationLookup.ts`).
+  - A prediction is recorded for the **record selected in the result**
+    (flight, date and departure airport), never the form fields. With several
+    upcoming instances nothing is preselected; instances already recorded,
+    past, departed, or at airports the model cannot encode are not offered.
+  - Times are shown in the departure airport's zone with the zone named
+    (`18 Nov 08:20 GMT`, `Europe/London`); when the zone is unknown, in UTC
+    labelled as such. The stored values stay UTC.
+  - *Prediction recorded* (when the prediction was made, with the lead time
+    before departure) and *Probability* are separate columns; there is no
+    predicted departure time. *Inputs* opens a row with each input's value,
+    source, category (observed, provider-sourced, reference data, imputed) and
+    the exact reason it was used.
+  - Counts per input group (all, fully observed, with imputed inputs) are
+    always shown and the metrics can be restricted to one group; rates,
+    ROC-AUC and the Brier score are *Withheld* until enough flights have an
+    actual outcome (the rule is explained), *Undefined* when their denominator
+    is zero; ROC-AUC needs both classes; MAE/RMSE are not applicable to a
+    probability model.
+  - An ML-service outage and an Aviationstack outage are announced
+    separately (from the system status and from the error code of a failed
+    request), with *Retry* where repeating can help; recorded predictions and
+    outcomes stay visible.
+- The page says plainly that interactive delay predictions, SHAP
+  explanations, GNN cascade risk and RAG evidence belong to the Streamlit
+  dashboard; this app does not show or imitate them.
+- **Status bar / Settings**: the Aviationstack feed with its state and the
+  requests used this month. The API key stays on the backend.
+
 ## Code layout
 
 ```
@@ -171,8 +248,10 @@ src/
   components/   layout (sidebar, top bar), common (cards, states, legend), details panels, graph panel
   pages/        one component per route
   hooks/        resource loading, polling (Poller), hash routing, graph scope loading, backend status
-  state/        signed-in airport selection, operating date context (with background refresh), system status, selection and scope types
+  state/        signed-in airport selection, operating date context (with background refresh), system status, selection and scope types, live events (Stage 5)
   components/status, components/live   Stage 4 status bar and airport live panel
+  components/disruptions   Stage 5 disruption list, detail, diagram, proposal card, history, activity, report form
+  realtime/     SSE parser and the reconnecting event-stream client (Stage 5)
   utils/        formatting, filters, live-data labels (liveData.ts)
   test/         fixtures used only by tests
 ```

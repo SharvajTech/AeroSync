@@ -1,5 +1,5 @@
 import type { IconType } from 'react-icons';
-import { LuChartColumn, LuHouse, LuNetwork, LuPlane, LuSettings, LuTowerControl } from 'react-icons/lu';
+import { LuChartColumn, LuFlaskConical, LuHouse, LuNetwork, LuPlane, LuSettings, LuSiren, LuTowerControl } from 'react-icons/lu';
 import type { BackendStatus } from '../../hooks/useBackendStatus';
 import type { RouteName } from '../../hooks/useHashRoute';
 import { formatHash } from '../../hooks/useHashRoute';
@@ -10,6 +10,8 @@ const NAV: { route: RouteName; label: string; icon: IconType }[] = [
   { route: 'airports', label: 'Airports', icon: LuTowerControl },
   { route: 'flights', label: 'Flights', icon: LuPlane },
   { route: 'operations', label: 'Operations', icon: LuChartColumn },
+  { route: 'disruptions', label: 'Disruptions', icon: LuSiren },
+  { route: 'evaluation', label: 'Model Evaluation', icon: LuFlaskConical },
   { route: 'settings', label: 'Settings', icon: LuSettings },
 ];
 
